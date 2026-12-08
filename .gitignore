@@ -1,0 +1,10 @@
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.streamlit/secrets.toml
+api_key
+.streamlit/*.log
+streamlit.log
+streamlit.err
+.ipynb_checkpoints/
