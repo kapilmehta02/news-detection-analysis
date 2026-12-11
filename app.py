@@ -1,13 +1,13 @@
 import os
 import re
 import html
-import xml.etree.ElementTree as ET
 from urllib.parse import urlparse
 
 import joblib
 import requests
 import streamlit as st
 import trafilatura
+from live_check import corroborate_claim
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -18,7 +18,6 @@ DIRECT_MATCH_THRESHOLD = 0.50
 RELATED_MATCH_THRESHOLD = 0.25
 CONFIDENCE_THRESHOLD = 70
 FACT_CHECKS_URL = "https://factchecktools.googleapis.com/v1alpha1/claims:search"
-NEWS_RSS_URL = "https://news.google.com/rss/search"
 
 
 @st.cache_resource
@@ -124,38 +123,6 @@ def search_fact_checks(query):
         if results:
             return results, queries[:queries.index(current_query) + 1], current_query, ""
     return [], queries, "", ""
-
-
-def search_news_coverage(query, limit=5):
-    """Find recent news coverage for context; these are not fact-check verdicts."""
-    try:
-        response = requests.get(
-            NEWS_RSS_URL,
-            params={"q": query[:500], "hl": "en-IN", "gl": "IN", "ceid": "IN:en"},
-            headers={"User-Agent": "Mozilla/5.0 NewsLens/1.0"},
-            timeout=10,
-        )
-        response.raise_for_status()
-        root = ET.fromstring(response.content)
-    except requests.exceptions.RequestException as exc:
-        return [], f"News coverage search failed: {exc.__class__.__name__}."
-    except ET.ParseError:
-        return [], "News coverage search returned an unreadable response."
-
-    items = []
-    for item in root.findall(".//item")[:limit]:
-        source = item.find("source")
-        description = item.findtext("description", "")
-        description = html.unescape(re.sub(r"<[^>]+>", " ", description))
-        description = re.sub(r"\s+", " ", description).strip()
-        items.append({
-            "title": html.unescape(item.findtext("title", "News article")),
-            "publisher": source.text.strip() if source is not None and source.text else "News publisher",
-            "url": item.findtext("link", ""),
-            "date": item.findtext("pubDate", "Date not provided"),
-            "description": description,
-        })
-    return items, ""
 
 
 def classify_fact_check_rating(rating):
@@ -265,9 +232,11 @@ def review_claims(claims):
                 record["assessment"] = "Supports"
             totals[record["assessment"]] += 1
 
-        # Broader reporting provides context for claims with no usable direct rating.
+        # Recent news coverage is context only, never a fact-check verdict.
         if record["assessment"] == "Insufficient":
-            record["coverage"], record["coverage_error"] = search_news_coverage(claim)
+            record["corroboration"] = corroborate_claim(claim)
+            record["coverage"] = record["corroboration"]["articles"][:5]
+            record["coverage_error"] = record["corroboration"]["error"]
             counts["coverage_articles"] += len(record["coverage"])
             if record["coverage"]:
                 counts["coverage_claims"] += 1
@@ -446,10 +415,25 @@ if analysis and analysis.get("article_text") == article_text:
             st.markdown("**Claims by evidence category**")
             st.markdown(evidence_distribution_chart(totals), unsafe_allow_html=True)
             st.caption(f"{assessed} of {len(analysis['claims'])} claim(s) had a usable direct fact-check match. {counts['errors']} fact-check search error(s); {counts['no_results']} claim(s) had no fact-check result.")
-            if counts["coverage_articles"]:
-                st.info(f"Found {counts['coverage_articles']} other news article(s) across {counts['coverage_claims']} claim(s). These provide context; they are not fact-check verdicts.")
-            elif counts["coverage_errors"]:
-                st.caption("The separate news coverage search could not be completed for some claims.")
+            live_rows = [record for record in evidence["records"] if record.get("corroboration")]
+            if live_rows:
+                st.markdown("**Recent news coverage (context only)**")
+                for record in live_rows:
+                    live = record["corroboration"]
+                    if live["error"]:
+                        st.caption(f"Live news search unavailable for this claim: {live['error']}")
+                    else:
+                        st.markdown(
+                            f"- **{live['level']}** · {live['publishers']} distinct publisher name(s), "
+                            f"{live['established']} on the configurable outlet list — {record['claim'][:90]}"
+                        )
+                if counts["coverage_articles"]:
+                    st.caption(
+                        f"Found {counts['coverage_articles']} matching article result(s) across "
+                        f"{counts['coverage_claims']} claim(s). Publisher names do not prove independent reporting; coverage is not proof."
+                    )
+                elif not counts["coverage_errors"]:
+                    st.caption("No matching recent coverage was returned for the claims checked.")
 
     with model_col:
         st.subheader("ML language pattern")
@@ -473,13 +457,22 @@ if analysis and analysis.get("article_text") == article_text:
         for index, record in enumerate(evidence["records"], start=1):
             st.markdown(f"**Claim {index}: {record['assessment']}**")
             st.write(record["claim"])
+            live = record.get("corroboration")
+            if live:
+                st.markdown(
+                    f"**Recent news coverage: {live['level']}** · "
+                    f"{live['publishers']} distinct publisher name(s), "
+                    f"{live['established']} on the configurable established-outlet list"
+                )
+                if live["note"]:
+                    st.caption(live["note"])
             if record["status"] == "No matching fact-check found":
                 st.caption("No fact-check result found for this claim. This does not establish whether it is true or false.")
             elif record["status"]:
                 st.error(record["status"])
             if record["coverage"]:
-                st.markdown("**Other online news coverage**")
-                st.caption("These articles may add context. They have not been rated as fact-check evidence by NewsLens.")
+                st.markdown("**Recent online news coverage**")
+                st.caption("These are search results for context, not independently verified confirmations or fact-check verdicts.")
                 for article in record["coverage"]:
                     with st.container(border=True):
                         st.write(article["title"])

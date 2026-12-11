@@ -70,7 +70,8 @@ The model's probabilities describe its fit to the training dataset. They are not
 ## Evidence and limitations
 
 - **No fact-check result does not mean true or false.** It means the searched database returned no result for that query.
-- **General news coverage is context, not verification.** NewsLens searches Google News RSS only when it lacks a usable direct fact-check rating. The returned articles are not independently evaluated or counted as support/contradiction.
+- **Recent news coverage is context, not verification.** When a claim lacks a usable direct fact-check rating, NewsLens searches Google News RSS for recent coverage, compares article wording with the claim, and groups results by publisher name. Publisher names do not prove that reports are independent, and the coverage does not change the claim's evidence category. Google News RSS is unofficial and may change or rate-limit requests.
+- **Coverage labels are heuristic.** “Reported by multiple outlets” describes distinct publisher names in matching search results. The established-outlet count uses a configurable name list, and dispute flags use selected headline phrases; neither verifies accuracy or proves a real disagreement.
 - **API errors are separate from no-result searches.** Network, service, and missing-key errors are surfaced for the affected claim.
 - **A direct match is based primarily on shared wording.** TF-IDF cannot fully understand meaning, context, or paraphrases. Simple polarity checks flag some obvious opposite statements, but matching thresholds are provisional.
 - **Related matches are context only.** Their ratings are excluded from claim and article evidence counts.
@@ -83,4 +84,4 @@ The model's probabilities describe its fit to the training dataset. They are not
 1. Push the project files and model artifacts to a GitHub repository. Do not upload local secrets.
 2. Create a Streamlit Community Cloud app connected to that repository, with `app.py` as the main file.
 3. Add `GOOGLE_FACT_CHECK_API_KEY` in the hosted app's Secrets settings.
-4. Open the public URL and check article input, claim editing, fact-check result display, and API error states.
+4. Open the public URL and check article input, claim editing, fact-check results, live coverage results, and API or search error states. The live search requires network access to Google News RSS, but no additional API key.
